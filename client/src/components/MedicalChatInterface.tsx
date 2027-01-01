@@ -1,212 +1,206 @@
-
-import React, { useState, useRef, useEffect } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Stethoscope, Activity, Loader2, SendHorizonal, Bandage } from 'lucide-react';
-import { postSymptoms, getFirstAid } from '@/services/apiService';
-import ChatMessage from './ChatMessage';
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { ArrowUp, SquarePen } from 'lucide-react';
+import { getFirstAid, postSymptoms, wakeServer } from '@/services/apiService';
+import ChatMessage, { Message } from './ChatMessage';
 import FirstAidSelect from './FirstAidSelect';
-import { useToast } from '@/components/ui/use-toast';
 
-// Type for chat messages
-interface Message {
-  id: string;
-  content: string;
-  type: 'user' | 'bot';
-  timestamp: string;
-}
+const EXAMPLES = [
+  'Mild headache and a runny nose since yesterday',
+  'Sore throat and it hurts to swallow',
+  'Upset stomach after eating out last night',
+];
+
+const MAX_LENGTH = 1000;
+const SLOW_AFTER_MS = 7000;
+
+type Request = { kind: 'symptoms' | 'firstaid'; text: string };
 
 const MedicalChatInterface = () => {
-  const [activeTab, setActiveTab] = useState('symptoms');
   const [messages, setMessages] = useState<Message[]>([]);
-  const [inputValue, setInputValue] = useState('');
+  const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const { toast } = useToast();
+  const [isSlow, setIsSlow] = useState(false);
+  const [lastRequest, setLastRequest] = useState<Request | null>(null);
+  const latestQuestionRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const nextId = useRef(0);
+  const conversation = useRef(0);
 
-  // Function to scroll to bottom of messages
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  useEffect(wakeServer, []);
 
-  // Function to generate timestamp for messages
-  const getTimestamp = () => {
-    const now = new Date();
-    return `${now.getHours().toString().padStart(2, '0')}:${now
-      .getMinutes()
-      .toString()
-      .padStart(2, '0')}`;
-  };
-
-  // Add welcome message when component mounts
+  // Show the latest question at the top, so its answer reads from the start
   useEffect(() => {
-    setMessages([
-      {
-        id: 'welcome',
-        content: 'Hi there! I’m CareAI, your Medical Assistant. How can I help you today? You can describe your symptoms or select a first-aid condition.',
-        type: 'bot',
-        timestamp: getTimestamp(),
-      },
-    ]);
-  }, []);
+    latestQuestionRef.current?.scrollIntoView({ block: 'start' });
+  }, [messages, isLoading]);
 
-  // Scroll to bottom whenever messages change
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    if (!isLoading) return setIsSlow(false);
+    const timer = setTimeout(() => setIsSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [isLoading]);
 
-  // Function to handle submission of symptoms
-  const handleSymptomsSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Grow the box with its text
+  useEffect(() => {
+    const box = inputRef.current;
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${Math.min(box.scrollHeight, 160)}px`;
+  }, [input]);
 
-    if (!inputValue.trim() || isLoading) return;
+  const add = (type: Message['type'], content: string) =>
+    setMessages((previous) => [...previous, { id: String(nextId.current++), type, content }]);
 
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      content: inputValue,
-      type: 'user',
-      timestamp: getTimestamp(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    setInputValue('');
+  const ask = async (request: Request) => {
+    const current = conversation.current;
+    setLastRequest(request);
     setIsLoading(true);
-
     try {
-      const response = await postSymptoms(userMessage.content);
-      
-      setTimeout(() => {
-        const botMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          content: response.advice,
-          type: 'bot',
-          timestamp: getTimestamp(),
-        };
-        
-        setMessages((prev) => [...prev, botMessage]);
-        setIsLoading(false);
-      }, 500); // Small delay to make the conversation feel more natural
-    } catch (error) {
-      setIsLoading(false);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Failed to get medical advice. Please try again later.",
-      });
+      const reply = await (request.kind === 'symptoms' ? postSymptoms(request.text) : getFirstAid(request.text));
+      if (current === conversation.current) add('bot', reply);
+    } catch {
+      if (current === conversation.current) {
+        add('error', "I couldn't get an answer just now. If this is an emergency, call 112.");
+      }
+    } finally {
+      if (current === conversation.current) setIsLoading(false);
     }
   };
 
-  // Function to handle first aid condition selection
-  const handleFirstAidSelect = async (condition: string) => {
+  const sendSymptoms = (text: string) => {
+    const value = text.trim();
+    if (!value || isLoading) return;
+    add('user', value);
+    setInput('');
+    ask({ kind: 'symptoms', text: value });
+  };
+
+  const sendFirstAid = (condition: string) => {
     if (isLoading) return;
+    add('user', `First aid: ${condition}`);
+    ask({ kind: 'firstaid', text: condition });
+  };
 
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      content: `I need first-aid information for ${condition}`,
-      type: 'user',
-      timestamp: getTimestamp(),
-    };
+  const retry = () => {
+    if (!lastRequest || isLoading) return;
+    setMessages((previous) => previous.slice(0, -1));
+    ask(lastRequest);
+  };
 
-    setMessages((prev) => [...prev, userMessage]);
-    setIsLoading(true);
+  const startOver = () => {
+    conversation.current += 1;
+    setMessages([]);
+    setInput('');
+    setIsLoading(false);
+    inputRef.current?.focus();
+  };
 
-    try {
-      const response = await getFirstAid(condition);
-      
-      setTimeout(() => {
-        const botMessage: Message = {
-          id: (Date.now() + 1).toString(),
-          content: response.firstAid,
-          type: 'bot',
-          timestamp: getTimestamp(),
-        };
-        
-        setMessages((prev) => [...prev, botMessage]);
-        setIsLoading(false);
-      }, 500); // Small delay to make the conversation feel more natural
-    } catch (error) {
-      setIsLoading(false);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Failed to get first-aid information. Please try again later.",
-      });
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    sendSymptoms(input);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      sendSymptoms(input);
     }
   };
+
+  const latestQuestion = messages.map((message) => message.type).lastIndexOf('user');
 
   return (
-    <div className="w-full max-w-3xl mx-auto bg-white rounded-xl shadow-md overflow-hidden">
-      <div className="p-4 bg-gradient-to-r from-medical-blue to-medical-teal text-white">
-        <h2 className="text-xl font-bold flex items-center gap-2">
-          <Activity className="h-5 w-5" />
-          Care AI
-        </h2>
-        <p className="text-sm opacity-80">Get health advice and first-aid tips</p>
-      </div>
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 lg:gap-8 lg:px-6">
+      <aside className="hidden w-60 shrink-0 overflow-y-auto py-6 lg:block">
+        <h2 className="px-3 pb-2 text-sm font-semibold text-muted-foreground">First aid</h2>
+        <FirstAidSelect layout="list" onSelect={sendFirstAid} disabled={isLoading} />
+      </aside>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="w-full grid grid-cols-2">
-          <TabsTrigger value="symptoms" className="flex items-center gap-1">
-            <Stethoscope className="h-4 w-4" />
-            <span>Symptoms</span>
-          </TabsTrigger>
-          <TabsTrigger value="firstaid" className="flex items-center gap-1">
-            <Bandage className="h-4 w-4" />
-            <span>First Aid</span>
-          </TabsTrigger>
-        </TabsList>
-
-        <div className="p-4 h-[400px] overflow-y-auto bg-gray-50">
-          <div className="space-y-4">
-            {messages.map((message) => (
-              <ChatMessage
-                key={message.id}
-                message={message.content}
-                type={message.type}
-                timestamp={message.timestamp}
-              />
-            ))}
-            {isLoading && (
-              <div className="flex items-center justify-center p-4">
-                <Loader2 className="h-6 w-6 text-medical-blue animate-spin" />
-                <span className="ml-2 text-sm text-gray-500">Thinking...</span>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
+      <section aria-label="Chat" className="flex min-w-0 flex-1 flex-col border-border bg-card lg:my-4 lg:rounded-2xl lg:border">
+        {messages.length > 0 && (
+          <div className="flex justify-end border-b px-4 py-1.5">
+            <button
+              type="button"
+              onClick={startOver}
+              className="inline-flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm font-medium hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <SquarePen className="h-4 w-4" aria-hidden="true" /> New chat
+            </button>
           </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {messages.length === 0 ? (
+            <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center px-5 py-8">
+              <h1 className="text-balance text-3xl font-semibold tracking-tight sm:text-4xl">How are you feeling?</h1>
+              <p className="mt-3 max-w-prose text-muted-foreground">
+                Describe your symptoms and get short, practical advice on what to do next and when to see a doctor.
+              </p>
+              <ul className="mt-7 divide-y border-y">
+                {EXAMPLES.map((example) => (
+                  <li key={example}>
+                    <button
+                      type="button"
+                      onClick={() => sendSymptoms(example)}
+                      className="w-full px-1 py-3.5 text-left transition-colors hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      {example}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div aria-live="polite" className="mx-auto max-w-2xl space-y-6 px-5 py-6">
+              {messages.map((message, index) => (
+                <div key={message.id} ref={index === latestQuestion ? latestQuestionRef : undefined} className="scroll-mt-6">
+                  <ChatMessage
+                    message={message}
+                    onRetry={index === messages.length - 1 && !isLoading ? retry : undefined}
+                  />
+                </div>
+              ))}
+              {isLoading && (
+                <p className="animate-pulse text-muted-foreground motion-reduce:animate-none">
+                  {isSlow ? 'Still working. The server may be waking up, which can take a minute.' : 'Looking into it…'}
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
-        <TabsContent value="symptoms" className="m-0 p-4 border-t">
-          <form onSubmit={handleSymptomsSubmit} className="flex gap-2">
-            <Input
-              placeholder="Describe your symptoms..."
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              disabled={isLoading}
-              className="flex-1"
-            />
-            <Button 
-              type="submit" 
-              disabled={isLoading || !inputValue.trim()}
-              className="bg-medical-blue hover:bg-medical-dark"
-            >
-              {isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <SendHorizonal className="h-4 w-4" />
-              )}
-            </Button>
+        <div className="border-t">
+          <div className="lg:hidden">
+            <FirstAidSelect layout="strip" onSelect={sendFirstAid} disabled={isLoading} />
+          </div>
+          <form onSubmit={handleSubmit} className="mx-auto max-w-2xl px-4 pb-3 pt-1 lg:pt-4">
+            <div className="flex items-end gap-2 rounded-2xl border border-input bg-background p-2 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
+              <label htmlFor="symptoms" className="sr-only">Describe your symptoms</label>
+              <textarea
+                id="symptoms"
+                ref={inputRef}
+                rows={1}
+                value={input}
+                maxLength={MAX_LENGTH}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Describe your symptoms"
+                className="max-h-40 flex-1 resize-none bg-transparent px-2 py-2 text-base outline-none placeholder:text-muted-foreground"
+              />
+              <button
+                type="submit"
+                aria-label="Send"
+                disabled={isLoading || !input.trim()}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <ArrowUp className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="mt-2 text-center text-xs text-muted-foreground">
+              General information from AI, not a diagnosis. Each question is answered on its own.
+            </p>
           </form>
-        </TabsContent>
-        
-        <TabsContent value="firstaid" className="m-0 p-4 border-t">
-          <FirstAidSelect 
-            onSelect={handleFirstAidSelect} 
-            disabled={isLoading} 
-          />
-        </TabsContent>
-      </Tabs>
+        </div>
+      </section>
     </div>
   );
 };
