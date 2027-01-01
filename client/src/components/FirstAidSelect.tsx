@@ -1,48 +1,45 @@
-
-import React from 'react';
-import { 
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Bandage } from 'lucide-react';
-
-interface FirstAidSelectProps {
-  onSelect: (value: string) => void;
-  disabled?: boolean;
-}
+import { Bandage, Bug, Droplet, Flame, HeartPulse, PersonStanding, Thermometer, Wind } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 const FIRST_AID_CONDITIONS = [
-  { value: 'burn', label: 'Burns' },
-  { value: 'cut', label: 'Cuts & Wounds' },
-  { value: 'sprain', label: 'Sprains & Strains' },
-  { value: 'choking', label: 'Choking' },
-  { value: 'fever', label: 'Fever' },
+  { label: 'Burns', icon: Flame },
+  { label: 'Cuts and wounds', icon: Bandage },
+  { label: 'Choking', icon: Wind },
+  { label: 'Sprains', icon: PersonStanding },
+  { label: 'Nosebleed', icon: Droplet },
+  { label: 'Fainting', icon: HeartPulse },
+  { label: 'Fever', icon: Thermometer },
+  { label: 'Insect stings', icon: Bug },
 ];
 
-const FirstAidSelect = ({ onSelect, disabled = false }: FirstAidSelectProps) => {
-  return (
-    <div className="flex items-center gap-2 bg-white p-2 rounded-lg border border-gray-200 w-full">
-      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-medical-mint flex items-center justify-center text-white">
-        <Bandage size={18} />
-      </div>
-      
-      <Select onValueChange={onSelect} disabled={disabled}>
-        <SelectTrigger className="border-none shadow-none focus:ring-0 flex-1">
-          <SelectValue placeholder="Select first-aid condition..." />
-        </SelectTrigger>
-        <SelectContent>
-          {FIRST_AID_CONDITIONS.map((condition) => (
-            <SelectItem key={condition.value} value={condition.value}>
-              {condition.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-};
+interface FirstAidSelectProps {
+  onSelect: (condition: string) => void;
+  disabled?: boolean;
+  layout: 'list' | 'strip';
+}
+
+const FirstAidSelect = ({ onSelect, disabled = false, layout }: FirstAidSelectProps) => (
+  <ul className={cn(layout === 'list' ? 'space-y-0.5' : 'no-scrollbar flex gap-2 overflow-x-auto px-4 py-2')}>
+    {FIRST_AID_CONDITIONS.map(({ label, icon: Icon }) => (
+      <li key={label} className="shrink-0">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSelect(label)}
+          className={cn(
+            'flex items-center gap-2.5 text-sm font-medium transition-colors disabled:opacity-50',
+            'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+            layout === 'list'
+              ? 'w-full rounded-lg px-3 py-2.5 text-left hover:bg-accent'
+              : 'min-h-10 rounded-full border bg-card px-3.5 hover:bg-accent'
+          )}
+        >
+          <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
+          {label}
+        </button>
+      </li>
+    ))}
+  </ul>
+);
 
 export default FirstAidSelect;

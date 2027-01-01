@@ -19,6 +19,9 @@ export default {
 			}
 		},
 		extend: {
+			fontFamily: {
+				sans: ['Figtree', 'system-ui', 'sans-serif']
+			},
 			colors: {
 				border: 'hsl(var(--border))',
 				input: 'hsl(var(--input))',
@@ -52,14 +55,6 @@ export default {
 				card: {
 					DEFAULT: 'hsl(var(--card))',
 					foreground: 'hsl(var(--card-foreground))'
-				},
-				medical: {
-					blue: '#3B82F6',
-					teal: '#0EA5E9',
-					mint: '#10B981',
-					lavender: '#8B5CF6',
-					light: '#F0F9FF',
-					dark: '#1E40AF'
 				},
 				sidebar: {
 					DEFAULT: 'hsl(var(--sidebar-background))',
